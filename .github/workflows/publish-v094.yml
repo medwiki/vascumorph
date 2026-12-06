@@ -1,0 +1,20 @@
+name: Publish VascuMorph v0.9.4
+on:
+  push:
+    branches: [release-v0.9.4]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'medwiki/vascumorph'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish pinned research release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: '1fec8c0feb002a0dba1f090924926b33682698ebe87c68cf43aae1b73c11d0fa'
+        run: |
+          set -euo pipefail
+          gh release create v0.9.4 --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title "VascuMorph v0.9.4" --notes "Clean research edition derived from v0.9.3. Preserves adaptive HU segmentation, guided aortic tree reconstruction and branch refinement. Removes fixed mesh and reconstruction ROI size quotas; physical memory limits remain. Adds detachable viewports, gradual edge scrolling and browser-local preferences. No WebGPU or subsequent experimental numerical changes. Native regression and synthetic large-mesh tests passed; full browser WASM/WebGL and clinical accuracy remain unverified. Research and education only; not for clinical decision-making."
+          gh release view v0.9.4 --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,url,isDraft,isPrerelease
