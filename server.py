@@ -11,23 +11,47 @@ VERSION='0.29.4'
 BASE_ASSETS={'/':'index.html','/app.js':'app.js','/client.js':'client.js','/worker.js':'worker.js','/style.css':'style.css','/runtime-cache.js':'runtime-cache.js','/favicon.svg':'favicon.svg'}
 PY_ASSETS={'/py/'+n+'.py':'py/'+n+'.py' for n in ('engine','regularize','branches','dicomio','browser_bridge')}
 SAFE=re.compile(r'[A-Za-z0-9_.+-]+\Z')
+SHA256=re.compile(r'[0-9a-f]{64}\Z')
+
+class AssetIndex(dict):
+    # Immutable runtime URLs must not serve files replaced after startup.
+    def __init__(self):
+        super().__init__(); self.runtime_stamps={}; self.generation=None
+
+def file_stamp(st):
+    return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns)
+
+def checked_stamp(path,expected):
+    import os
+    with path.open('rb') as f:
+        before=file_stamp(os.fstat(f.fileno())); h=hashlib.sha256()
+        while chunk:=f.read(128*1024):h.update(chunk)
+        after=file_stamp(os.fstat(f.fileno()))
+    if before!=after or h.hexdigest()!=expected:raise ValueError('Runtime asset integrity check failed: '+path.name)
+    return after
 
 def assets(root=ROOT,require_runtime=True):
-    out={**BASE_ASSETS,**PY_ASSETS}
+    out={**BASE_ASSETS,**PY_ASSETS}; result=AssetIndex()
     if require_runtime:
         try:
             raw=(root/'runtime/manifest.json').read_bytes()
             m=json.loads(raw)
             generation=hashlib.sha256(raw).hexdigest()
             if m['version']!=VERSION or not isinstance(m['files'],dict):raise ValueError('Invalid runtime manifest')
-            for name in m['files']:
-                if not SAFE.fullmatch(name) or name in ('.','..'):raise ValueError('Invalid runtime filename')
+            result.generation=generation
+            runtime_root=(root/'runtime').resolve()
+            if not runtime_root.is_relative_to(root.resolve()):raise ValueError('Invalid runtime directory')
+            for name,expected in m['files'].items():
+                if not SAFE.fullmatch(name) or name in ('.','..','manifest.json') or not isinstance(expected,str) or not SHA256.fullmatch(expected):raise ValueError('Invalid runtime manifest entry')
+                path=(runtime_root/name).resolve()
+                if not path.is_relative_to(runtime_root) or not path.is_file():raise ValueError('Invalid runtime path')
+                result.runtime_stamps[path]=checked_stamp(path,expected)
                 out['/runtime/'+name]='runtime/'+name
                 out['/runtime/'+generation+'/'+name]='runtime/'+name
             out['/runtime/manifest.json']='runtime/manifest.json'
+            result.runtime_stamps[(runtime_root/'manifest.json').resolve()]=checked_stamp(runtime_root/'manifest.json',generation)
         except (OSError,ValueError,KeyError,TypeError) as e:
             raise RuntimeError('Runtime not installed. Run python install-runtime.py first.') from e
-    result={}
     for url,rel in out.items():
         p=(root/rel).resolve()
         if not p.is_relative_to(root.resolve()) or not p.is_file():raise RuntimeError('Missing or invalid static asset: '+rel)
@@ -102,10 +126,12 @@ class Handler(BaseHTTPRequestHandler):
             typ={'.wasm':'application/wasm','.js':'text/javascript','.mjs':'text/javascript','.py':'text/plain','.whl':'application/octet-stream','.zip':'application/zip'}.get(p.suffix,mimetypes.guess_type(p.name)[0] or 'application/octet-stream')
             with p.open('rb') as f:
                 import os
+                stamp=getattr(self.server.files,'runtime_stamps',{}).get(p)
+                if stamp is not None and file_stamp(os.fstat(f.fileno()))!=stamp:return self.empty(503)
                 runtime_match=re.fullmatch(r'/runtime/([0-9a-f]{64})/[A-Za-z0-9_.+-]+',self.path)
                 manifest_id=None
                 if self.path=='/runtime/manifest.json':
-                    manifest_id=hashlib.sha256(f.read()).hexdigest();f.seek(0)
+                    manifest_id=getattr(self.server.files,'generation',None)
                 self.headers_for(200,typ,os.fstat(f.fileno()).st_size,worker=self.path in ('/worker.js','/runtime-cache.js'),runtime_id=runtime_match.group(1) if runtime_match else None,manifest_id=manifest_id)
                 if not head:
                     while chunk:=f.read(128*1024):self.wfile.write(chunk)
