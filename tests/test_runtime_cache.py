@@ -34,6 +34,11 @@ class CacheTest(unittest.TestCase):
                     self.assertEqual(req(url,'POST',body=b'patient')[0],405)
                     self.assertEqual(req(url,headers={'Host':'bad.test'})[0],403)
                     self.assertEqual(req(url,headers={'Sec-Fetch-Site':'cross-site'})[0],403)
+                    # Refuse to cache replacement bytes under the old generation.
+                    (runtime/'test.wasm').write_bytes(b'changed runtime bytes')
+                    code,h,b=req(url);self.assertEqual(code,503);self.assertIn('no-store',h['Cache-Control'])
+                    with self.assertRaises(RuntimeError):assets(root)
+                    (runtime/'test.wasm').write_bytes(data)
                 finally:s.shutdown();s.server_close();t.join()
             (runtime/'manifest.json').write_bytes(raw+b'\n');new=hashlib.sha256(raw+b'\n').hexdigest();updated=assets(root)
             self.assertIn(f'/runtime/{new}/test.wasm',updated);self.assertNotIn(f'/runtime/{generation}/test.wasm',updated)
