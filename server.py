@@ -143,7 +143,7 @@ if __name__=='__main__':
         sys.exit("Invalid configuration reader result. Replace server.py and server_config.py with matching release files.")
     try:s=Server((cfg.bind,cfg.port),Handler,public=cfg.public,host=cfg.authority)
     except (OSError,RuntimeError) as e:print(str(e),file=sys.stderr);sys.exit(1)
-    print(f'VascuMorph v0.8.0 | {cfg.mode} mode | browser-only computation',flush=True)
+    print(f'VascuMorph v0.9.0 (research preview) | {cfg.mode} mode | browser-only computation',flush=True)
     print('Browser address:',cfg.url,flush=True)
     if cfg.public:print('HTTPS proxy required; restrict this listener to the proxy.',flush=True)
     if cfg.open_browser:threading.Timer(.5,lambda:webbrowser.open(cfg.url)).start()

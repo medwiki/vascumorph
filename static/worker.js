@@ -49,7 +49,7 @@ self.onmessage=async({data:m})=>{
     const out=run(m.op,JSON.stringify(d));
     if(typeof out==='string'){
       let result=JSON.parse(out);
-      if(m.op==='open'&&result.shape)files=[];
+      // Retain File references for subsequent series selection and retry.
       postMessage({id:m.id,result});
     }else{
       try{
@@ -59,6 +59,6 @@ self.onmessage=async({data:m})=>{
         postMessage({id:m.id,result:buffer},[buffer]);
       }finally{out.destroy?.()}
     }
-  }catch(e){if(m.op==='open')files=[];const message=String(e.message||e).trim();const last=message.split('\n').filter(x=>x.trim()).pop()||message;postMessage({id:m.id,error:last.slice(0,500)})}
+  }catch(e){const message=String(e.message||e).trim();const last=message.split('\n').filter(x=>x.trim()).pop()||message;postMessage({id:m.id,error:last.slice(0,500)})}
   finally{active=false}
 };

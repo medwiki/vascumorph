@@ -34,9 +34,11 @@ class BrowserEngine:
                 return {'series':[{'id':k,'slices':len(v)} for k,v in self.groups.items()]}
             series=next(iter(self.groups))
         if series not in self.groups: raise ValueError('Select an available CT series')
+        # Drop the old decoded volume before switching series, retaining only the
+        # scan index and local FileIndex references for future series selection.
+        self.e=Engine(); self.e.progress=self.progress; gc.collect()
         v,sp,origin,direction=dicomio.load(self.groups[series],self.progress)
         self.e.v,self.e.sp,self.e.origin,self.e.direction=v,sp,origin,direction
-        self.groups.clear()
         return {'shape':list(v.shape),'spacing':sp.tolist(),'rejected':self.rejected,'series':series,'origin_lps':origin.tolist(),'direction_zyx_lps':direction.tolist()}
     def dispatch(self, op, data):
         if op=='open': return self.open(**data)

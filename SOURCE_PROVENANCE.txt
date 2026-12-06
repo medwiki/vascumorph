@@ -1,0 +1,5 @@
+v0.9.4: clean workspace-only variant derived directly from VascuMorph_v0.9.3_research.zip.
+Base archive SHA-256: 343db049548d47eb8fc3bdeb33806bdfb7a2654f2af4b7a959b76a01cea04afa
+Current engine SHA-256: b79c7896ead524b0639b3136b6634dd26f5a4f3b66372e85cc64cbc8bce8cf24
+Only six resource-rejection lines removed from engine.py; all other Python numerical modules unchanged.
+No patient images or patient-specific coordinates. Prepared for publication to medwiki/vascumorph.

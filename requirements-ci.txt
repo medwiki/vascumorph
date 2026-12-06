@@ -1,4 +1,3 @@
-# Versions used for native regression tests; runtime wheels are audited separately.
 numpy==2.3.5
 scipy==1.17.0
 scikit-image==0.26.0

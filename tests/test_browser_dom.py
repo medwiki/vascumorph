@@ -6,7 +6,7 @@ import re, os
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 with sync_playwright() as p:
-    b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),headless=True,args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+    b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM', '/usr/bin/chromium' if Path('/usr/bin/chromium').is_file() else p.chromium.executable_path),headless=True,args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
     page=b.new_page(viewport={'width':1600,'height':1000});page.set_default_timeout(6000); errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
     html=ROOT.joinpath('static/index.html').read_text();html=re.sub(r'<script[^>]*></script>|<link[^>]*>','',html)
     page.set_content(html);page.add_style_tag(content=ROOT.joinpath('static/style.css').read_text())
@@ -16,6 +16,11 @@ with sync_playwright() as p:
     page.add_script_tag(content=ROOT.joinpath('static/app.js').read_text())
     page.evaluate("""()=>{mesh={bounds:[[-20,-20,0],[20,20,100]]};meta={spacing:[1,1,1],shape:[100,100,100]};path=[[0,0,40],[0,0,50],[0,0,60]];lengths=[0,10,20];index=1;overview={canvas:$('overview'),draw(c){this.cam={...c,aspect:this.canvas.clientWidth/this.canvas.clientHeight}}};scope={canvas:$('scope'),draw(c){this.cam=c?{...c,aspect:this.canvas.clientWidth/this.canvas.clientHeight}:null}};fit();updateTravel()}""")
     assert page.locator('#showBranchOpenings').is_checked()
+    page.check('#aortaOnly');assert page.locator('#smoothVascular').is_disabled() and page.locator('#res').is_disabled()
+    assert page.locator('#res').input_value()=='0'
+    page.uncheck('#aortaOnly');assert not page.locator('#smoothVascular').is_disabled()
+    page.check('#aorticGuided');assert page.locator('#smoothVascular').is_disabled();page.uncheck('#aorticGuided')
+    print('PASS guided reconstruction UI controls (mock worker)')
     assert page.evaluate("""()=>{mesh.openings=[{center:[0,0,60],normal:[0,0,1],radius:2,length_mm:8},{center:[0,0,20],normal:[0,0,1],radius:2,length_mm:8}];let a=[];View.prototype.branchMarks.call({gl:{LINES:1},lines:(pts,col,type)=>a.push({pts,col,type})},scopeCam());return a.length===1&&a[0].pts.length===68&&a[0].pts.every(p=>p[2]===60)}""")
     page.uncheck('#showBranchOpenings');assert not page.locator('#showBranchOpenings').is_checked();page.check('#showBranchOpenings')
     print('PASS branch marker ring, forward visibility filter, checkbox (mock GL draw)')
@@ -71,14 +76,12 @@ with sync_playwright() as p:
     print('PASS v0.4: raw slice, cache/prefetch, invalidation, Z/W gestures, HU grayscale, draggable bottom border, projected camera marker')
     page.select_option('#theme','mint');assert page.evaluate("colorToken('--view').every(Number.isFinite)")
     assert page.evaluate("vesselColor(false).map(x=>Math.round(x*255)).join(',')==='209,205,196' && vesselColor(true).every((x,i)=>x===colorToken('--lumen')[i])")
-    page.locator('#paletteEditor summary').click();page.locator('#paletteFile').set_input_files({'name':'palette.css','mimeType':'text/css','buffer':b':root{--a:#123456;--b:#abc;--c:#123456}'})
-    page.wait_for_function("$('paletteSwatches').children.length===2");page.select_option('#paletteRole','lumen');page.locator('#paletteSwatches button').first.click();assert page.evaluate("$('theme').value==='custom' && snapshotPalette().lumen==='#123456'")
-    assert page.evaluate("vesselColor(false).map(x=>Math.round(x*255)).join(',')==='209,205,196' && vesselColor(true).map(x=>Math.round(x*255)).join(',')==='18,52,86'")
-    page.select_option('#theme','violet');assert page.evaluate("snapshotPalette().lumen!=='#123456' && vesselColor(false).map(x=>Math.round(x*255)).join(',')==='209,205,196'")
-    assert page.locator('#paletteRole option[value=mesh]').count()==0
-    print('PASS fixed overview material across themes and custom palette; endoscope remains theme-dependent')
-    print('PASS v0.3: centered zoom, pointer anchor, voxel selection, seed deselection, inspect mode, HEX palette import and assignment')
-    page.click('#distance');page.evaluate("()=>{addPick([0,0,50]);addPick([10,0,50]);addPick([0,0,50]);addPick([0,20,50])}");assert page.locator('.measurement-row').count()==2;assert '20.00 mm' in page.locator('#measurementList').inner_text()
+    page.select_option('#theme','violet');assert page.evaluate("vesselColor(false).map(x=>Math.round(x*255)).join(',')==='209,205,196' && vesselColor(true).every((x,i)=>x===colorToken('--lumen')[i])")
+    assert page.locator('#paletteEditor,#paletteFile,#theme option[value=custom]').count()==0
+    assert page.locator('aside h2').all_text_contents()==['DICOM series','Lumen reconstruction','Navigation route','3D measurement']
+    print('PASS fixed overview material across built-in themes; palette and section prefixes removed')
+    print('PASS centered zoom, pointer anchor, voxel selection, seed deselection, inspect mode')
+    page.click('#distance');page.evaluate('addPick([0,0,50])');assert page.locator('#undoMeasure').is_enabled();page.click('#undoMeasure');assert page.evaluate('picks.length===0');page.evaluate("()=>{addPick([0,0,50]);addPick([10,0,50]);addPick([0,0,50]);addPick([0,20,50])}");assert page.locator('.measurement-row').count()==2;assert '20.00 mm' in page.locator('#measurementList').inner_text()
     assert page.evaluate("()=>{let c=$('overviewLabels'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((x,i)=>i%4===3&&x>0)}")
     page.click('#angle');page.evaluate("()=>{addPick([10,0,50]);addPick([0,0,50]);addPick([0,10,50])}");assert '90.00 deg' in page.locator('#measurementList').inner_text()
     page.click('#chord');page.evaluate("()=>{addPick([0,0,50]);addPick([0,0,62])}");assert '12.00 mm' in page.locator('#measurementList').inner_text()

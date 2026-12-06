@@ -1,0 +1,115 @@
+VascuMorph — research software source snapshot and user manual
+=============================================================
+Version provenance: unreleased v0.9.1 research snapshot, derived from public
+revision 3b1320474de5305453623e8e8752f1b9b78fde9c3dc1e5c925a5ca98697bc5e9.
+See SOURCE_PROVENANCE.txt for the evaluated engine checksum. The public repository
+may not yet contain this revision.
+Project license: Apache-2.0. Third-party runtime components retain their licenses.
+This snapshot contains the evaluated application, launch scripts and local tests,
+not the entire repository history or CI-only files. No clinical data or runtime
+binaries are distributed in this archive.
+
+Installation
+------------
+1. Extract the archive to a writable directory. Install Python 3.11 or newer.
+   Use a recent 64-bit Chromium-based browser with WebAssembly and WebGL 2.
+   Client memory requirements depend on the volume and reconstruction settings.
+2. Linux: from the VascuMorph directory run `PYTHON=python3 bash start-linux.sh`.
+   Windows: double-click start-windows.bat with python on PATH.
+   The first installation needs internet access for the pinned runtime assets.
+   The installer verifies package hashes against upstream release metadata and
+   generates the manifest. It is not a complete dependency vulnerability audit.
+3. In local mode the server binds only to loopback. Open http://127.0.0.1:8765
+   (or the port set in config.toml). Allow initialization to complete. The server
+   has no Python scientific package requirements for normal browser operation.
+   Do not expose the local server to the internet. See SECURITY.md before using
+   a dedicated HTTPS reverse proxy in server mode. Use synthetic/deidentified
+   test data only; the software's data isolation has not been independently validated.
+
+Workflow
+--------
+1. Select a local DICOM folder or files and click Load DICOM. Select a CT series
+   if more than one is detected. Native support is single-frame, 16-bit uncompressed
+   Explicit VR Little Endian CT; other encodings depend on the fallback decoder.
+2. In Axial CTA, scroll through the slices. Hold Z and drag to zoom; hold W and
+   drag to adjust window/level. Press D over the axial view to toggle the HU probe.
+   The probe reads the stored calibrated signed-integer HU array.
+3. Select a seed in the center of the contrast-filled lumen. Optionally constrain
+   the volume using the crop rectangle and first/last slice controls. Select Auto
+   (median seed enhancement >=450 HU selects the adaptive method) or Guarded native
+   for manual HU limits. Use native grid (0), opening 1, guard margin 0.8 mm and
+   leave Smooth vascular off for initial inspection. The exact seed field accepts
+   z,y,x indices. Reconstruct and review the overlay on multiple slices.
+4. If small branches are missing, try opening 0, but inspect for increased bone
+   inclusion. Lower branch attenuation may prevent recovery even with opening 0.
+   Do not equate the reconstructed lumen with the outer arterial wall or sac.
+5. Switch to Add navigation points, select a start, waypoints and end within the lumen,
+   and compute the route. Inspect the virtual endoscope and external overview.
+   Free navigation supports WASD; the D key within axial CTA instead toggles HU.
+6. Use the measurement controls for section, distance, angle or surface chord.
+   Mesh and measurement exports are local downloads. STL coordinates are local
+   physical XYZ in mm; they are not directly patient-coordinate LPS.
+7. Clear session/data or close the tab after inspection. This is not a forensic
+   wipe of OS, browser, GPU or extension memory. Runtime caching is for software.
+
+Validation and restrictions
+---------------------------
+The accompanying benchmark uses generated phantoms only. Native numerical and
+mocked browser interaction tests passed. The published live browser CI test stopped
+at a CSP violation in its JavaScript evaluation harness; end-to-end browser
+validation, vulnerability assessment and clinical accuracy are incomplete. The
+adaptive method can lose distal branches. The measured smoothed route lengths
+underestimated the reference lengths in all six analytic-cylinder experiments.
+No clinical decisions or device sizing should rely on these research outputs.
+See the accompanying manuscript for experimental design and limitations.
+
+New experimental mode and analysis export
+-----------------------------------------
+Choose High-HU + tubular branch recovery (experimental). Use a central seed
+with median attenuation at least 250 HU; the method is evaluated only in
+high-enhancement synthetic cases. Set Opening=1 and Guard=0.8 mm initially.
+Native grid (0) is required. The old 80-million branch-specific ROI rejection
+is removed. Larger ROIs use tiled six-neighbor connectivity; the general
+220-million ROI and other resource safeguards still apply. Crop when RAM
+is insufficient. Compare Auto and branch mode and inspect
+all branches and adjacent bone. No anatomical classification is performed.
+
+Select Lumen mask NPZ in the export format selector. The archive contains mask
+(uint8, cropped z/y/x), offset_zyx (native index of the first voxel), step_zyx
+(native integer stride), spacing_zyx (native spacing in mm), volume_shape_zyx,
+origin_lps, direction_zyx_lps. A sample point q in mask coordinates maps to
+native indices offset_zyx + q*step_zyx, then LPS = origin_lps +
+direction_zyx_lps @ (native_indices*spacing_zyx). The direction matrix has
+columns z, y and x in patient LPS axes. Files are local downloads. Use
+np.load(file, allow_pickle=False). The export contains no DICOM headers; it
+contains patient-derived geometry, so protect it as sensitive research data.
+
+Route lengths now anchor each snapped waypoint, but do not certify centerline
+accuracy in diseased or tortuous anatomy. Strong smoothing may shrink
+small vessels; use standard smoothing for initial quantitative comparisons.
+Full browser WASM/WebGL, external CTA validation and security audit remain pending.
+
+Guided aortic reconstruction (v0.9.1)
+-------------------------------------
+See AORTIC_GUIDANCE.md for landmark selection, guided vertebra suppression,
+guided reconstruction, geometry constraints and historical test results.
+
+DICOM session and guided click selection (v0.9.2)
+------------------------------------------------
+File picker selections remain available after successful loading. A new file
+selection remains pending until Load DICOM is pressed. The series selector
+remains available for multi-series selections, and loading failures keep local
+file references for retry. Clear session/data closes the worker and reloads the
+page; there is no automatic persistent patient-data storage.
+
+Enable Guided vertebra suppression or Aortic tree. Set the central seed if
+needed, then click ordered axial landmarks (A1, A2, ...) from the desired
+start to end, adding intermediate points along curves. The mode switches
+automatically after seed placement. Use Add aortic landmarks to resume editing;
+Undo/Clear affect only landmarks. Reconstruct is disabled before two landmarks
+are present. Navigation points are separate. Built-in themes remain, but the
+custom palette editor is removed; the fixed overview surface color is unchanged.
+
+Aortic tree (v0.9.3): replaces Aorta only. See AORTIC_TREE_UPDATE.md.
+Select ordered trunk landmarks, then reconstruct; use optional Keep branch
+and Exclude branch points for targeted refinement. Verify all overlays.
