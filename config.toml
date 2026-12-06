@@ -1,0 +1,17 @@
+# Select "local" or "server". Restart after editing.
+mode = "local"
+
+[local]
+# Listening address is always 127.0.0.1 (not configurable).
+port = 8765
+open_browser = true
+
+[server]
+# Internal HTTP listener. Prefer loopback with a same-host HTTPS proxy.
+# Use a private interface IP for a remote proxy; firewall access to proxy only.
+bind = "127.0.0.1"
+port = 8765
+# Required when mode = "server". DNS hostname only, without scheme or path.
+domain = ""
+# External HTTPS port at the reverse proxy, not the backend listener port.
+https_port = 443

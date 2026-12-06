@@ -1,0 +1,27 @@
+[Unit]
+Description=VascuMorph Web Server
+After=network.target
+
+[Service]
+Type=simple
+User=angio
+Group=angio
+WorkingDirectory=/storage/va
+ExecStart=/usr/bin/python3.11 -B /storage/va/server.py
+Restart=on-failure
+RestartSec=5s
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

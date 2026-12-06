@@ -1,0 +1,25 @@
+name: Native and protocol tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install numpy scipy scikit-image pillow pydicom
+      - run: |
+          python -B tests/test_static_server.py
+          python -B tests/test_runtime_cache.py
+          python -B tests/test_engine.py
+          python -B tests/test_large_and_branches.py
+          python -B tests/test_loader.py
+      - run: |
+          for f in static/*.js; do node --check "$f" || exit 1; done
+          for f in tests/*.cjs; do node "$f" || exit 1; done
