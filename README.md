@@ -56,4 +56,4 @@ No patient images, patient-specific test coordinates, or downloaded runtime bina
 
 ## License
 
-No open-source license has been selected by the project owner yet. Public visibility alone does not grant an open-source license. Dependencies retain their own licenses. Select a license before advertising this as open-source software.
+VascuMorph is licensed under the [Apache License 2.0](LICENSE) (SPDX: Apache-2.0). Third-party runtime components retain their respective licenses. The license applies to the project software, not patient data or third-party content. See [SECURITY.md](SECURITY.md) for deployment precautions.
