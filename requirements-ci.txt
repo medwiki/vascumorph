@@ -1,0 +1,7 @@
+# Versions used for native regression tests; runtime wheels are audited separately.
+numpy==2.3.5
+scipy==1.17.0
+scikit-image==0.26.0
+Pillow==12.3.0
+pydicom==3.0.1
+playwright==1.57.0
