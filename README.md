@@ -7,10 +7,10 @@ Browser-based vascular reconstruction, modeling, virtual navigation and morpholo
 ## Features
 
 - Local CTA DICOM folder selection, HU windowing, axial navigation, seed selection and optional volumetric crop.
-- Seeded lumen segmentation, native-resolution refinement, optional adaptive signed-distance smoothing and 3D mesh generation.
+- Seed-adaptive high-HU bone suppression (Auto mode), guarded native-resolution refinement, optional adaptive signed-distance smoothing and 3D mesh generation.
 - Virtual intravascular exploration with WASD, route planning, branch inlet candidates and synchronized camera pose.
 - Persistent in-session measurements: distance, angle, diameter, cross-sectional area and route length; STL, PLY, OBJ and CSV export.
-- Resizable viewports, millimetre scale bars and configurable color palettes.
+- Resizable viewports, millimetre scale bars and configurable color palettes. The Vessel overview mesh uses fixed #D1CDC4 base material, independent of theme.
 
 ## Architecture
 
@@ -28,7 +28,7 @@ PYTHON=python3.11 bash start-linux.sh
 
 Windows: run `start-windows.bat` with `python` on PATH.
 
-Open http://127.0.0.1:8765. Select a local DICOM folder, choose the CT series, select a lumen seed in Axial CTA, and reconstruct. Inspect segmentation against original CTA before navigating or exporting. Z + left drag zooms; W + left drag changes window/level. Click the endoscope viewport for WASD. Enable Smooth vascular for model finishing, not unvalidated quantitative sizing.
+Open http://127.0.0.1:8765. Select a local DICOM folder, choose the CT series, select a lumen seed in Axial CTA, and reconstruct. Inspect segmentation against original CTA before navigating or exporting. Z + left drag zooms; W + left drag changes window/level; hover over Axial CTA and press D to toggle the raw HU probe. See [high-HU segmentation notes](HIGH_HU_PATCH.md) for limitations and settings. Click the endoscope viewport for WASD. Enable Smooth vascular for model finishing, not unvalidated quantitative sizing.
 
 ## Deployment
 

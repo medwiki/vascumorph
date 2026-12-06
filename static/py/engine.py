@@ -56,7 +56,7 @@ class Engine:
         if type(smooth_vascular) is not bool: raise ValueError('Invalid smoothing flag')
         
         self.progress(5,'Preparing reconstruction')
-        if method not in ('guarded','legacy','native') or not 0<=guard_mm<=3 or not 0<=res<=4 or not low<high or not 0<=opening<=3 or int(opening)!=opening or not 0<=smooth<=2 or not 0<=iterations<=30 or int(iterations)!=iterations: raise ValueError('Invalid segmentation parameters')
+        if method not in ('auto','highhu','guarded','legacy','native') or not 0<=guard_mm<=3 or not 0<=res<=4 or not low<high or not 0<=opening<=3 or int(opening)!=opening or not 0<=smooth<=2 or not 0<=iterations<=30 or int(iterations)!=iterations: raise ValueError('Invalid segmentation parameters')
         seed=np.array(seed,float)
         if seed.shape!=(3,) or not np.isfinite(seed).all(): raise ValueError('Invalid seed coordinate')
         lo=np.zeros(3,int); hi=np.array(self.v.shape)
@@ -65,15 +65,41 @@ class Engine:
             if box.shape!=(2,3) or not np.isfinite(box).all() or np.any(box!=np.floor(box)): raise ValueError("Invalid crop box")
             lo=np.maximum(lo,box[0].astype(int)); hi=np.minimum(hi,box[1].astype(int))
         if np.any(hi-lo<3) or np.any(seed<lo) or np.any(seed>=hi): raise ValueError('Seed outside ROI')
+        # Estimate contrast from a small physical neighbourhood at the seed.
+        # Use a robust centre estimate, not the highest HU in the neighbourhood.
+        requested_method=method; seed_hu=None; effective_band=None; core_band=None
+        if method in ('auto','highhu'):
+            q=np.clip(np.rint(seed).astype(int),lo,hi-1)
+            radius=np.maximum(1,np.ceil(1.5/self.sp).astype(int))
+            aa=np.maximum(lo,q-radius); bb=np.minimum(hi,q+radius+1)
+            patch=self.v[tuple(slice(i,j) for i,j in zip(aa,bb))]
+            zz,yy,xx=np.ogrid[aa[0]-q[0]:bb[0]-q[0],aa[1]-q[1]:bb[1]-q[1],aa[2]-q[2]:bb[2]-q[2]]
+            ball=(zz*self.sp[0])**2+(yy*self.sp[1])**2+(xx*self.sp[2])**2<=1.5**2
+            values=patch[ball].astype(float)
+            seed_hu=float(np.median(values)); sigma=float(1.4826*np.median(abs(values-seed_hu)))
+            if method=='auto':method='highhu' if seed_hu>=450 else 'guarded'
+            if method=='highhu':
+                if seed_hu<250:raise ValueError('High-HU mode requires a seed well inside enhanced blood; use Guarded native for lower enhancement')
+                # Narrow high-confidence core; allow partial-volume wall voxels only
+                # near that core. A high upper HU limit alone includes cortical bone.
+                # These heuristics cannot distinguish every equally enhanced structure.
+                core_low=max(180.,seed_hu-max(140.,min(220.,4*sigma)))
+                high=seed_hu+max(160.,min(260.,5*sigma))
+                low=max(120.,seed_hu-max(240.,min(300.,6*sigma)))
+                core_band=[float(core_low),float(high)];effective_band=[float(low),float(high)]
         st=ndi.generate_binary_structure(3,1); coarse_volume=None
-        if method in ('guarded','legacy'):
+        if method in ('guarded','legacy','highhu'):
             # Restore v0.1 coarse grid and six-neighbour opening as an arterial prior.
             cs=np.maximum(1,np.rint(1.25/self.sp).astype(int)); csp=self.sp*cs
             cv=self.v[tuple(slice(a,b,c) for a,b,c in zip(lo,hi,cs))]
             if cv.size>65_000_000: raise ValueError('Coarse ROI too large; crop before reconstruction')
             self.progress(12,"Thresholding coarse arterial prior")
-            cm=(cv>=low)&(cv<=high)
-            if opening: cm=ndi.binary_opening(cm,structure=st,iterations=int(opening))
+            cm=(cv>=(core_band[0] if core_band else low))&(cv<=high)
+            if method=='highhu' and opening:
+                # Physical-radius opening cuts thin vessel-to-bone bridges and
+                # cortical shells; zero remains available for very small branches.
+                cm=ndi.binary_opening(cm,structure=self.footprint(2.0+.5*(opening-1),csp))
+            elif opening: cm=ndi.binary_opening(cm,structure=st,iterations=int(opening))
             self.progress(23,"Selecting connected lumen")
             cm,cp=self.seeded_component(cm,np.rint((seed-lo)/cs).astype(int),csp)
             coarse_volume=float(cm.sum()*np.prod(csp))
@@ -148,7 +174,7 @@ class Engine:
         openings=branch_openings(mask,sp,offset*self.sp)
         self.offset=offset; self.step=step; self.ms=sp; self.mask=mask; self.path=None
         self.verts=np.ascontiguousarray(verts,dtype='<f4'); self.faces=np.ascontiguousarray(faces,dtype='<u4')
-        return {'branch_openings':openings,'vertices':len(verts),'faces':len(faces),'volume_mm3':float(mask.sum()*np.prod(sp)),'mesh_volume_mm3':float(volume),'spacing':sp.tolist(),'bounds':[verts.min(0).tolist(),verts.max(0).tolist()],'seed':(p*step+lo).tolist(),'method':method,'guard_mm':guard_mm,'coarse_volume_mm3':coarse_volume,'smooth_vascular':smooth_vascular,'smooth_mm':LARGE_SIGMA_MM if smooth_vascular else smooth,'smooth_profile':'adaptive implicit' if smooth_vascular else 'standard','iterations':iterations,'max_mesh_displacement_mm':float(np.linalg.norm(verts-original,axis=1).max())}
+        return {'branch_openings':openings,'vertices':len(verts),'faces':len(faces),'volume_mm3':float(mask.sum()*np.prod(sp)),'mesh_volume_mm3':float(volume),'spacing':sp.tolist(),'bounds':[verts.min(0).tolist(),verts.max(0).tolist()],'seed':(p*step+lo).tolist(),'method':method,'requested_method':requested_method,'seed_hu':seed_hu,'effective_hu':effective_band,'core_hu':core_band,'guard_mm':guard_mm,'coarse_volume_mm3':coarse_volume,'smooth_vascular':smooth_vascular,'smooth_mm':LARGE_SIGMA_MM if smooth_vascular else smooth,'smooth_profile':'adaptive implicit' if smooth_vascular else 'standard','iterations':iterations,'max_mesh_displacement_mm':float(np.linalg.norm(verts-original,axis=1).max())}
     def mesh(self):
         if self.mask is None: raise ValueError('Reconstruct lumen first')
         return struct.pack('<II',len(self.verts),len(self.faces))+self.verts.tobytes()+self.faces.tobytes()

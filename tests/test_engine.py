@@ -44,6 +44,21 @@ class TestEngine(unittest.TestCase):
   r=e.route([[20,50,50],[75,50,85]]); self.assertGreater(r['lengths'][-1],50)
   # All mesh edges occur exactly twice (closed manifold edge test).
   f=e.faces; ed=np.sort(np.concatenate([f[:,[0,1]],f[:,[1,2]],f[:,[2,0]]]),axis=1); self.assertTrue(np.all(np.unique(ed,axis=0,return_counts=True)[1]==2))
+ def test_auto_high_hu_bone_suppression(self):
+  # 600 HU lumen, 650 HU cortical shell, 280 HU marrow and 380 HU bridge.
+  e=self.e; e.sp=np.array([.6,.6,.6]); z,y,x=np.ogrid[:90,:110,:145]; vessel=(y-53)**2+(x-35)**2<=17**2; bone=(y-53)**2+(x-100)**2; shape=(90,110,145)
+  a=np.zeros(shape,np.int16); a[:]=np.where(bone<=22**2,280,0); a[:]=np.where((bone<=22**2)&(bone>=17**2),650,a); a[:]=np.where((abs(y-53)<=3)&(x>=35)&(x<=100),380,a); a[:]=np.where(vessel,600,a); e.v=a
+  old=e.segment([45,53,35],method='guarded',high=900,iterations=0); old_mask=e.slice_mask(45)
+  new=e.segment([45,53,35],method='auto',iterations=0); new_mask=e.slice_mask(45)
+  self.assertEqual(new['method'],'highhu'); self.assertEqual(new['seed_hu'],600); self.assertGreater(new['effective_hu'][1],600)
+  self.assertGreater(np.count_nonzero(old_mask & (bone[0]<=22**2)),1000)
+  self.assertEqual(np.count_nonzero(new_mask & (bone[0]<=22**2)),0)
+  self.assertGreater(np.count_nonzero(new_mask & vessel[0]),.98*np.count_nonzero(vessel))
+  r=e.route([[15,53,35],[75,53,35]]); self.assertAlmostEqual(r['lengths'][-1],36,delta=2)
+ def test_auto_normal_hu_equivalence(self):
+  e=self.e; a=e.segment([50,32,32],method='guarded',opening=0,iterations=0); m=e.mask.copy(); v=e.verts.copy(); f=e.faces.copy()
+  b=e.segment([50,32,32],method='auto',opening=0,iterations=0)
+  self.assertEqual(b['method'],'guarded'); self.assertEqual(a['volume_mm3'],b['volume_mm3']); np.testing.assert_array_equal(m,e.mask); np.testing.assert_array_equal(v,e.verts); np.testing.assert_array_equal(f,e.faces)
  def test_invalid_seed(self):
   with self.assertRaises(ValueError):self.e.segment([-1,0,0])
 if __name__=='__main__':unittest.main()

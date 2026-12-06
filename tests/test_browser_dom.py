@@ -54,13 +54,29 @@ with sync_playwright() as p:
     page.mouse.move(x,y);page.locator('#axialWrap').focus();page.keyboard.down('z');page.mouse.down();page.mouse.move(x,y-65,steps=6);page.mouse.up();page.keyboard.up('z');assert page.evaluate('axialScale>1.8 && seed===null')
     page.mouse.move(x,y);page.keyboard.down('w');page.mouse.down();page.mouse.move(x+40,y-25,steps=6);page.mouse.up();page.keyboard.up('w');page.wait_for_function('windowWidth===680 && windowLevel===250');assert page.evaluate('seed===null')
     assert page.evaluate("()=>{let p=$('axial').getContext('2d').getImageData(0,0,1,1).data;return p[0]===108 && p[1]===108 && p[2]===108}")
-    page.evaluate('invalidateSlices()');assert page.evaluate('sliceCache.size===0 && axialLoadedZ===-1');page.evaluate('refreshSlice(42)');page.wait_for_function('axialLoadedZ===42')
+    # D toggles the raw-HU probe; it must track transformed voxel coordinates and signed values.
+    page.locator('#axialWrap').scroll_into_view_if_needed();r=page.locator('#axialWrap').bounding_box();x=r['x']+r['width']/2;y=r['y']+r['height']/2
+    page.mouse.move(x,y);page.locator('#axialWrap').focus()
+    page.evaluate("for(let y=0;y<100;y++)for(let x=0;x<100;x++)rawCurrent.hu[y*100+x]=y*10+x-700")
+    page.keyboard.press('d');assert page.locator('#huProbe').is_visible()
+    def check_probe():
+        assert page.evaluate("""()=>{let [u,v]=axialPoint(huPointer),x=Math.floor(u*meta.shape[2]),y=Math.floor(v*meta.shape[1]);return $('huProbe').textContent===String(rawCurrent.hu[y*meta.shape[2]+x])+' HU'}""")
+    check_probe();page.mouse.move(x+25,y+15);check_probe();page.evaluate('zoomAxial(3)');check_probe()
+    page.evaluate('setWindow(100,1000)');check_probe()
+    page.keyboard.press('d');assert not page.locator('#huProbe').is_visible();assert page.locator('#huProbeToggle').get_attribute('aria-pressed')=='false'
+    page.keyboard.press('d');assert page.locator('#huProbe').is_visible()
+    page.evaluate('invalidateSlices()');assert not page.locator('#huProbe').is_visible();assert page.evaluate('sliceCache.size===0 && axialLoadedZ===-1');page.evaluate('refreshSlice(42)');page.wait_for_function('axialLoadedZ===42');assert page.locator('#huProbe').inner_text()=='200 HU';page.keyboard.press('d');assert not page.locator('#huProbe').is_visible()
     assert page.evaluate("()=>{let c=$('overviewLabels'),p=project(scopeCam().eye,overview.cam,c.clientWidth,c.clientHeight),d=c.getContext('2d').getImageData(Math.round(p[0]),Math.round(p[1]),1,1).data;return d[0]<20&&d[1]>200&&d[2]>200}")
+    print('PASS D-key HU probe: signed HU, zoom, pointer, windowing, slice changes and invalidation')
     print('PASS v0.4: raw slice, cache/prefetch, invalidation, Z/W gestures, HU grayscale, draggable bottom border, projected camera marker')
     page.select_option('#theme','mint');assert page.evaluate("colorToken('--view').every(Number.isFinite)")
+    assert page.evaluate("vesselColor(false).map(x=>Math.round(x*255)).join(',')==='209,205,196' && vesselColor(true).every((x,i)=>x===colorToken('--lumen')[i])")
     page.locator('#paletteEditor summary').click();page.locator('#paletteFile').set_input_files({'name':'palette.css','mimeType':'text/css','buffer':b':root{--a:#123456;--b:#abc;--c:#123456}'})
-    page.wait_for_function("$('paletteSwatches').children.length===2");page.select_option('#paletteRole','mesh');page.locator('#paletteSwatches button').first.click();assert page.evaluate("$('theme').value==='custom' && snapshotPalette().mesh==='#123456'")
-    page.select_option('#theme','violet');assert page.evaluate("snapshotPalette().mesh!=='#123456'")
+    page.wait_for_function("$('paletteSwatches').children.length===2");page.select_option('#paletteRole','lumen');page.locator('#paletteSwatches button').first.click();assert page.evaluate("$('theme').value==='custom' && snapshotPalette().lumen==='#123456'")
+    assert page.evaluate("vesselColor(false).map(x=>Math.round(x*255)).join(',')==='209,205,196' && vesselColor(true).map(x=>Math.round(x*255)).join(',')==='18,52,86'")
+    page.select_option('#theme','violet');assert page.evaluate("snapshotPalette().lumen!=='#123456' && vesselColor(false).map(x=>Math.round(x*255)).join(',')==='209,205,196'")
+    assert page.locator('#paletteRole option[value=mesh]').count()==0
+    print('PASS fixed overview material across themes and custom palette; endoscope remains theme-dependent')
     print('PASS v0.3: centered zoom, pointer anchor, voxel selection, seed deselection, inspect mode, HEX palette import and assignment')
     page.click('#distance');page.evaluate("()=>{addPick([0,0,50]);addPick([10,0,50]);addPick([0,0,50]);addPick([0,20,50])}");assert page.locator('.measurement-row').count()==2;assert '20.00 mm' in page.locator('#measurementList').inner_text()
     assert page.evaluate("()=>{let c=$('overviewLabels'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((x,i)=>i%4===3&&x>0)}")
