@@ -1,3 +1,6 @@
+VASCUMORPH v0.9.6 — CURRENT RESEARCH WORKFLOW
+Only two reconstruction modes are exposed: Whole tree (default) and High-HU adaptive. Whole tree uses one central aortic seed and optional positive branch seeds. No landmarks or endpoint planes. The main seed local median must be 180–800 HU. Whole tree requires native spacing and disables strong vascular smoothing. Historical modes described below are retained in the engine for reproducibility only. Use the current workflow in RELEASE_096.md.
+
 VascuMorph — research software source snapshot and user manual
 =============================================================
 Version provenance: unreleased v0.9.1 research snapshot, derived from public
@@ -113,3 +116,11 @@ custom palette editor is removed; the fixed overview surface color is unchanged.
 Aortic tree (v0.9.3): replaces Aorta only. See AORTIC_TREE_UPDATE.md.
 Select ordered trunk landmarks, then reconstruct; use optional Keep branch
 and Exclude branch points for targeted refinement. Verify all overlays.
+
+V0.9.5: Choose Spatial adaptive — guided aorta (experimental). Add 2–32 ordered lumen landmarks spanning the intended target. Opening 0 is supported: provisional tracking retains a 1.25-mm opening safeguard and final geometry is constrained. Local HU and radius estimation are independent of seed position when the selected path and crop are unchanged. Enable Aortic tree to recover branches, and use Keep/Exclude branch for refinement. Always inspect CTA overlays and endpoint coverage. See SPATIAL_ADAPTIVE_UPDATE.md.
+
+MULTI-SEED ADAPTIVE TREE (v0.9.5.1)
+Choose Bounded multi-seed tree; click at least two distinct intraluminal seeds in any order. Include seeds near intended end territories; add seeds in desired branches when needed. Automatic branch recovery is always on. Add seeds, Undo seed and Clear seeds are independent of navigation points. Inspect the original CTA overlay before export. Seeds are volatile, not browser-persisted patient data. The older ordered-landmark mode remains available. See MULTISEED_UPDATE.md.
+
+WHOLE TREE — ADAPTIVE SEEDS (v0.9.5.2)
+Choose the new whole tree mode. First click inside the main aorta; Reconstruct is available immediately. The entire loaded volume or explicit crop is searched, not the span between seeds. After examining the CTA overlay, click inside missing branches and reconstruct again. Additional seeds recover connected local branch paths and do not define aortic endpoints. Undo seed and Clear seeds remain available. A minimum 3-mm tracking opening protects against thin bridges even at Opening 0. It is a heuristic; connected nonarterial structures may remain and complete aorta/branch reconstruction is not guaranteed. The previous bounded multi-seed and other modes remain selectable. See WHOLE_TREE_UPDATE.md.

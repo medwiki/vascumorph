@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replace deployed application code with the v0.9.4 snapshot.
+"""Replace deployed application code with the v0.9.6 snapshot.
 Stop the service first. Keep config.toml and the installed runtime in place.
 The old application files are retained in a local backup directory.
 """
@@ -50,7 +50,7 @@ def install(dest):
         print(f'Installation failed; backup location: {backup}')
         raise
     finally:shutil.rmtree(stage,ignore_errors=True)
-    print('Installed v0.9.4; config.toml and runtime preserved.')
+    print('Installed v0.9.6; config.toml and runtime preserved.')
     print(f'Previous application code backup: {backup}')
 
 if __name__=='__main__':

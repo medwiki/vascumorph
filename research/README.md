@@ -1,0 +1,1 @@
+Synthetic benchmark only. From repository root: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python research/whole_benchmark.py --source . --out research/whole_reproduced.csv --jobs 3 Python 3.13.5; numpy 2.3.5; scipy 1.17.0; scikit-image 0.26.0. CSV includes 24 independent phantom scenarios and 12 repeated runs per scenario. No clinical data.

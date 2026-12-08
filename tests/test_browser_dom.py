@@ -16,11 +16,11 @@ with sync_playwright() as p:
     page.add_script_tag(content=ROOT.joinpath('static/app.js').read_text())
     page.evaluate("""()=>{mesh={bounds:[[-20,-20,0],[20,20,100]]};meta={spacing:[1,1,1],shape:[100,100,100]};path=[[0,0,40],[0,0,50],[0,0,60]];lengths=[0,10,20];index=1;overview={canvas:$('overview'),draw(c){this.cam={...c,aspect:this.canvas.clientWidth/this.canvas.clientHeight}}};scope={canvas:$('scope'),draw(c){this.cam=c?{...c,aspect:this.canvas.clientWidth/this.canvas.clientHeight}:null}};fit();updateTravel()}""")
     assert page.locator('#showBranchOpenings').is_checked()
-    page.check('#aortaOnly');assert page.locator('#smoothVascular').is_disabled() and page.locator('#res').is_disabled()
-    assert page.locator('#res').input_value()=='0'
-    page.uncheck('#aortaOnly');assert not page.locator('#smoothVascular').is_disabled()
-    page.check('#aorticGuided');assert page.locator('#smoothVascular').is_disabled();page.uncheck('#aorticGuided')
-    print('PASS guided reconstruction UI controls (mock worker)')
+    assert page.locator('#method option').count()==2
+    assert not page.locator('#aortaOnly').is_visible() and not page.locator('#aorticGuided').is_visible()
+    page.select_option('#method','whole');assert page.locator('#smoothVascular').is_disabled() and page.locator('#res').is_disabled()
+    page.select_option('#method','highhu');assert not page.locator('#smoothVascular').is_disabled()
+    print('PASS two-method reconstruction UI')
     assert page.evaluate("""()=>{mesh.openings=[{center:[0,0,60],normal:[0,0,1],radius:2,length_mm:8},{center:[0,0,20],normal:[0,0,1],radius:2,length_mm:8}];let a=[];View.prototype.branchMarks.call({gl:{LINES:1},lines:(pts,col,type)=>a.push({pts,col,type})},scopeCam());return a.length===1&&a[0].pts.length===68&&a[0].pts.every(p=>p[2]===60)}""")
     page.uncheck('#showBranchOpenings');assert not page.locator('#showBranchOpenings').is_checked();page.check('#showBranchOpenings')
     print('PASS branch marker ring, forward visibility filter, checkbox (mock GL draw)')

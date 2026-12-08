@@ -20,13 +20,9 @@ with sync_playwright() as p:
         page.locator('#axialWrap').scroll_into_view_if_needed();r=page.locator('#axial').bounding_box();page.mouse.click(r['x']+r['width']/2,r['y']+r['height']/2)
     page.locator('#singleFiles').set_input_files(files('single'));page.click('#load');loaded(10)
     assert page.evaluate("$('singleFiles').files.length===3 && selectedFiles.length===3")
-    page.check('#aortaOnly');assert page.locator('#segment').is_disabled();assert page.evaluate("mode==='seed'")
-    pick(5);assert page.evaluate("seed[0]===5 && mode==='landmark' && aorticLandmarks.length===0")
-    pick(1);assert page.locator('#segment').is_disabled();pick(8);assert page.evaluate("aorticLandmarks.map(p=>p[0]).join(',')==='1,8' && routeSeeds.length===0 && !$('segment').disabled")
-    page.locator('#branchControls summary').click()
-    page.click('#keepBranchMode');pick(3);page.click('#excludeBranchMode');pick(7)
-    assert page.evaluate("branchPoints.map(x=>x.type).join(',')==='keep,exclude' && aorticLandmarks.length===2 && routeSeeds.length===0")
-    page.click('#undoBranch');assert page.evaluate('branchPoints.length===1');page.click('#excludeBranchMode');pick(7)
+    assert page.locator('#method option').count()==2
+    page.select_option('#method','whole');pick(5);assert page.locator('#segment').is_enabled();pick(8)
+    assert page.evaluate("lumenSeeds.map(p=>p[0]).join(',')==='5,8'")
     # Sidebar remains within its column at typical desktop and narrow/mobile widths.
     for width in (1920,1600,1280,1024,850,700,650,480,360,320):
         page.set_viewport_size({'width':width,'height':1000})
@@ -36,12 +32,9 @@ with sync_playwright() as p:
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(width,page.evaluate('document.documentElement.scrollWidth'))
     page.set_viewport_size({'width':1600,'height':1000})
     page.click('#segment');page.wait_for_function('!busy && mesh?.faces?.length===3 && axialLoadedZ>=0')
-    assert page.evaluate("ops.filter(o=>o.op==='segment').at(-1).data.branch_keep_points[0][0]===3 && ops.filter(o=>o.op==='segment').at(-1).data.branch_exclude_points[0][0]===7")
-    assert page.evaluate('branchPoints.length===2')
-    assert page.evaluate("ops.filter(o=>o.op==='segment').at(-1).data.aortic_landmarks.map(p=>p[0]).join(',')==='1,8'")
-    assert page.evaluate("$('singleFiles').files.length===3 && meta.shape[0]===10 && aorticLandmarks.length===2")
+    assert page.evaluate("(()=>{const d=ops.filter(o=>o.op==='segment').at(-1).data;return d.method==='whole' && d.lumen_seeds.length===2 && !d.aortic_landmarks})()")
     page.click('#segment');page.wait_for_function("!busy && ops.filter(o=>o.op==='segment').length===2 && axialLoadedZ>=0")
-    page.click('#routeMode');pick(2);pick(7);assert page.evaluate('routeSeeds.length===2 && aorticLandmarks.length===2');page.click('#clearRoute');assert page.evaluate('routeSeeds.length===0 && aorticLandmarks.length===2');page.click('#undoLandmark');assert page.locator('#segment').is_disabled()
+    page.click('#routeMode');pick(2);pick(7);assert page.evaluate('routeSeeds.length===2 && lumenSeeds.length===2');page.click('#clearRoute');assert page.evaluate('routeSeeds.length===0 && lumenSeeds.length===2')
     page.click('#load');loaded(10);assert page.evaluate("$('singleFiles').files.length===3 && seed===null && aorticLandmarks.length===0 && branchPoints.length===0")
     page.locator('#singleFiles').set_input_files(files('multi'));assert page.evaluate('meta.shape[0]===10 && sourcePending');page.click('#load');page.wait_for_function("!busy && !meta && !$('series').hidden")
     page.select_option('#series','one');loaded(10);assert page.evaluate("$('singleFiles').files.length===3 && !$('series').hidden")
@@ -51,6 +44,7 @@ with sync_playwright() as p:
     with tempfile.TemporaryDirectory() as d:
         for i in range(3):Path(d,f'folder{i}.dcm').write_bytes(b'x'*132)
         page.locator('#dicomFiles').set_input_files(d);assert page.evaluate("$('dicomFiles').files.length===3 && $('singleFiles').files.length===0 && meta.shape[0]===10");page.click('#load');loaded(10);assert page.evaluate("$('dicomFiles').files.length===3 && selectedFiles.length===3")
+    page.select_option('#method','whole');assert not page.locator('#landmarkControls').is_visible();page.click('#seedMode');pick(5);assert page.locator('#segment').is_enabled();page.click('#segment');page.wait_for_function('!busy && mesh?.faces?.length===3');assert page.evaluate("(()=>{const d=ops.filter(o=>o.op==='segment').at(-1).data;return d.method==='whole' && d.lumen_seeds.length===1 && !d.aortic_landmarks})()");pick(8);page.click('#segment');page.wait_for_function('!busy && mesh?.faces?.length===3');assert page.evaluate("ops.filter(o=>o.op==='segment').at(-1).data.lumen_seeds.map(p=>p[0]).join(',')==='5,8'");print('PASS whole mode one primary seed and optional branch seed; no landmark requirement')
     assert page.locator('#paletteEditor,#theme option[value=custom]').count()==0
     assert not errors,errors
     print('PASS DICOM selection/reload, multiple-series switch, load error/retry, folder selection, actual axial clicks, independent landmarks/navigation and repeated reconstruction (mock worker)')

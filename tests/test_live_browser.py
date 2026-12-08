@@ -61,8 +61,8 @@ def main():
     before=requests.copy();outgoing=[];ctx.on('request',lambda req:outgoing.append((req.method,req.url)))
     page.locator('#singleFiles').set_input_files(files());page.click('#load');wait(page,"() => meta?.shape?.join(',')==='60,64,64' && !busy && axialLoadedZ>=0")
     assert page.evaluate('() => $("singleFiles").files.length===60 && selectedFiles.length===60')
-    page.click('#seedMode');page.evaluate('() => addAxialPoint([30,32,32])');page.select_option('#method','branch');page.click('#segment');wait(page,'() => !busy && mesh?.faces?.length>0',240)
-    page.check('#aortaOnly');assert page.locator('#segment').is_disabled();page.evaluate('() => {addAxialPoint([10,32,32]);addAxialPoint([50,32,32])}');page.click('#segment');wait(page,'() => !busy && mesh?.faces?.length>0 && aorticLandmarks.length===2',240)
+    page.click('#seedMode');page.evaluate('() => addAxialPoint([30,32,32])');page.select_option('#method','highhu');page.click('#segment');wait(page,'() => !busy && mesh?.faces?.length>0',240)
+    page.select_option('#method','whole');page.click('#segment');wait(page,'() => !busy && mesh?.faces?.length>0 && lumenSeeds.length===1 && $("meshInfo").textContent.includes("whole")',240)
     assert page.evaluate('() => $("singleFiles").files.length===60 && routeSeeds.length===0');page.click('#routeMode');page.evaluate('() => {addAxialPoint([10,32,32]);addAxialPoint([50,32,32])}');page.click('#route');wait(page,'() => !busy && path.length>10');assert abs(page.evaluate('() => lengths.at(-1)')-40)<.001
     page.evaluate('() => {index=Math.floor(path.length/2);updateTravel()}');rendered(page)
     data=page.evaluate('''async ()=>{let b=await client.call('export',{format:'stl'}),n=new DataView(b).getUint32(80,true),m=await client.call('export',{format:'npz'});return [b.byteLength,n,mesh.faces.length/3,new Uint8Array(m).slice(0,2).join(',')]}''');assert data[0]==84+50*data[1] and data[1]==data[2] and data[3]=='80,75',data

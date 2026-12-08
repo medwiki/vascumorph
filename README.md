@@ -1,6 +1,6 @@
 # VascuMorph
 
-Browser-based vascular reconstruction, modeling, virtual navigation and morphological analysis. Research preview v0.9.4 (workspace-only variant of v0.9.3).
+Browser-based vascular reconstruction, modeling, virtual navigation and morphological analysis. Frozen research release v0.9.6 (Whole tree and High-HU adaptive; derived from v0.9.5.2 and published v0.9.4).
 
 **Reconstruct. Explore. Quantify. Create.**
 
@@ -77,3 +77,12 @@ This release derives directly from the original v0.9.3 archive. The numerical en
 ## License
 
 Licensed under Apache-2.0; see LICENSE. Third-party runtime dependencies retain their respective licenses.
+
+## v0.9.5 spatial adaptive research mode
+Choose **Spatial adaptive — guided aorta (experimental)**, mark a seed and 2–32 ordered intraluminal landmarks, then reconstruct. Local HU bands and first-exit cross-sectional radii follow the estimated aortic path; the seed no longer sets a global HU band. Aortic tree optionally recovers branches using local bands and rejects certain endpoint-escaping components. Original v0.9.4 methods are retained. Review `SPATIAL_ADAPTIVE_UPDATE.md` for evidence and limitations.
+
+## v0.9.5.1 multi-seed research mode
+Choose Bounded multi-seed tree (experimental), click two or more ordinary positive lumen seeds in any order, and reconstruct. Paths and branch recovery are automatic. Add ordinary seeds inside missed branches; no separate ordered aortic landmarks are required. See MULTISEED_UPDATE.md for verified results and important limitations.
+
+## v0.9.6 — whole tree and High-HU adaptive
+Select Whole tree — adaptive seeds. Put the first seed inside the main aorta. The entire selected CTA volume (or explicit crop) is searched for a thick connected core with locally adapted HU refinement. No user seed endpoint cap is applied. Add ordinary seeds in missing branches to restore connected local paths; the main core remains independent of extra seed placement. The minimum 3-mm coarse tracking opening is active at Opening 0, with 0.5-mm increments per opening factor. It suppresses thin bridges but can omit small branches; extra seed paths can retry without that tracking opening. This is not an anatomical classifier: heart, veins or bone can still be included, and a narrow or poorly enhanced segment can be missed. See RELEASE_096.md. Earlier modes and documents are historical research controls, not available in the normal interface.

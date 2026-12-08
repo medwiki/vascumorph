@@ -90,7 +90,7 @@ class Engine:
         r=np.floor(radius/sp).astype(int); zz,yy,xx=np.ogrid[-r[0]:r[0]+1,-r[1]:r[1]+1,-r[2]:r[2]+1]
         return (zz*sp[0])**2+(yy*sp[1])**2+(xx*sp[2])**2<=radius**2+1e-6
     @staticmethod
-    def tubular_support(sub, sp, core, lower, upper, progress, scales=(0.65,1.0,1.6,2.4), wall_mm=1.2, search_track=None, search_extra_mm=32.):
+    def tubular_support(sub, sp, core, lower, upper, progress, scales=(0.65,1.0,1.6,2.4), wall_mm=1.2, search_track=None, search_extra_mm=32., terminal_caps=True):
         """Scale-normalized Hessian ridge support on bounded haloed tiles.
 
         Candidate centers require two negative transverse curvatures and small
@@ -109,8 +109,9 @@ class Engine:
             if search_track is not None:
                 pts=np.argwhere(candidate);xyz=(pts+a)*sp;dist,idx=search_tree.query(xyz)
                 allowed=dist<=1.20*search_radii[idx]+1.+search_extra_mm
-                allowed&=~((idx<=1)&(((xyz-search_line[0])@search_tangent[0])<-.5))
-                allowed&=~((idx>=len(search_line)-2)&(((xyz-search_line[-1])@search_tangent[-1])>.5))
+                if terminal_caps:
+                    allowed&=~((idx<=1)&(((xyz-search_line[0])@search_tangent[0])<-.5))
+                    allowed&=~((idx>=len(search_line)-2)&(((xyz-search_line[-1])@search_tangent[-1])>.5))
                 candidate[tuple(pts[~allowed].T)]=False
                 if not candidate.any():continue
             found=np.zeros(candidate.sum(),bool)
@@ -234,7 +235,7 @@ class Engine:
         return mask
 
     @staticmethod
-    def prune_aortic_extensions(extra,core,sp,max_volume_mm3=15000.):
+    def prune_aortic_extensions(extra,core,sp,max_volume_mm3=15000.,terminal_track=None,graph_terminal=None):
         """Split the peritrunk collar from distal extension components.
 
         Keep only components attached to the collar and below a conservative
@@ -251,13 +252,50 @@ class Engine:
         bounds=[np.flatnonzero(np.any(far,axis=tuple(j for j in range(3) if j!=i))) for i in range(3)]
         sl=tuple(slice(int(v[0]),int(v[-1])+1) for v in bounds)
         f=far[sl];a=attached[sl];dest=collar[sl]
+        origin=np.array([r.start for r in sl]);terminal=None
+        if terminal_track is not None:
+            from scipy.spatial import cKDTree
+            line=terminal_track[0];arc=np.r_[0.,np.cumsum(np.linalg.norm(np.diff(line,axis=0),axis=1))];tree=cKDTree(line)
+            # Stable tangents over the first/last 10 mm, not a single noisy segment.
+            j=int(np.searchsorted(arc,min(10.,arc[-1])));k=int(np.searchsorted(arc,max(0.,arc[-1]-10.)))
+            u=line[j]-line[0];w=line[-1]-line[min(k,len(line)-2)]
+            u/=max(np.linalg.norm(u),1e-9);w/=max(np.linalg.norm(w),1e-9)
+            def terminal(roots,coords):
+                if not len(roots) or not len(coords):return False
+                s=arc[tree.query((roots+origin)*sp)[1]];xyz=(coords+origin)*sp
+                # Reject an entire ambiguous extension rooted only at a terminal
+                # segment when a substantial fraction lies beyond its cap.
+                # Explicit branch endpoint guidance can restore it afterwards.
+                return ((s.max()<=8 and np.mean(((xyz-line[0])@u)<-8)>.10) or
+                        (s.min()>=arc[-1]-8 and np.mean(((xyz-line[-1])@w)>8)>.10))
+        if graph_terminal is not None:
+            from scipy.spatial import cKDTree
+            line,leaf_ids,ends,dirs=graph_terminal;graph_tree=cKDTree(line)
+            def terminal(roots,coords):
+                if not len(roots) or not len(coords):return False
+                ids=leaf_ids[graph_tree.query((roots+origin)*sp)[1]]
+                k=int(ids[0])
+                return k>=0 and np.all(ids==k) and np.mean((((coords+origin)*sp-ends[k])@dirs[k])>8.)>.10
         if f.size<=80_000_000:
             lab,n=ndi.label(f,structure=ndi.generate_binary_structure(3,1))
             ids=np.unique(lab[a]);ids=ids[ids!=0]
             counts=np.zeros(n+1,np.int64)
             for z in range(0,len(lab),16):counts+=np.bincount(lab[z:z+16].ravel(),minlength=n+1)
             retain=np.zeros(n+1,bool);retain[ids[counts[ids]<=limit]]=True
-            pruned=int(np.sum(counts[ids[counts[ids]>limit]]))
+            if terminal is not None:
+                roots=np.argwhere(a);labels=lab[tuple(roots.T)];order=np.argsort(labels,kind='stable');roots=roots[order];labels=labels[order]
+                cuts=np.r_[0,np.flatnonzero(np.diff(labels))+1,len(labels)]
+                for i,j in zip(cuts[:-1],cuts[1:]):
+                    k=int(labels[i])
+                    if not retain[k]:continue
+                    if graph_terminal is not None:
+                        ids_at_roots=leaf_ids[graph_tree.query((roots[i:j]+origin)*sp)[1]]
+                        if ids_at_roots[0]<0 or not np.all(ids_at_roots==ids_at_roots[0]):continue
+                    else:
+                        loc=arc[tree.query((roots[i:j]+origin)*sp)[1]]
+                        if loc.max()>8 and loc.min()<arc[-1]-8:continue
+                    if terminal(roots[i:j],np.argwhere(lab==k)):retain[k]=False
+            pruned=int(np.sum(counts[ids[~retain[ids]]]))
             dest|=retain[lab]
         else:
             # Large native ROI: retain the previous exact tiled component
@@ -265,13 +303,13 @@ class Engine:
             for q in np.argwhere(a):
                 if not f[tuple(q)]:continue
                 component,_=Engine.tiled_component(f,q,sp);count=int(component.sum())
-                if count<=limit:dest|=component
+                if count<=limit and not (terminal is not None and terminal(np.argwhere(component&a),np.argwhere(component))):dest|=component
                 else:pruned+=count
                 f&=~component
         return collar,pruned
 
     @staticmethod
-    def aortic_tree_recovery(sub,sp,core,p,track,lower,upper,keep_points,exclude_points,progress):
+    def aortic_tree_recovery(sub,sp,core,p,track,lower,upper,keep_points,exclude_points,progress,spatial_bands=None):
         """Positive aortic-tree reconstruction, not anatomical organ classification.
 
         Recover native tubular support in a bounded local neighborhood of the
@@ -285,8 +323,9 @@ class Engine:
         extra=Engine.tubular_support(sub,sp,core,lower,upper,progress,
                                      scales=(.65,1.,1.6,2.4,3.5),wall_mm=1.6,search_track=track)
         Engine.aortic_corridor_filter(extra,sp,track,extra_mm=32.)
+        if spatial_bands is not None:Engine.spatial_filter(sub,sp,track,spatial_bands,extra_mm=32.,mask=extra,guard_mm=1.0)
         extra&=~core
-        extra,automatic_pruned=Engine.prune_aortic_extensions(extra,core,sp)
+        extra,automatic_pruned=Engine.prune_aortic_extensions(extra,core,sp,terminal_track=track if spatial_bands is not None else None)
         # Only explicit positive landmarks may extend a branch beyond the
         # automatic terminal gates. Solve in a local, bounded working region.
         line=track[0];tree=cKDTree(line);shape=np.array(core.shape)
@@ -325,16 +364,280 @@ class Engine:
             if not out[tuple(np.rint(q).astype(int))]:raise ValueError('A requested branch point was not retained; check its lumen HU, connectivity, and exclusion points')
         return out,p,int(out.sum())-before,excluded,unmatched,automatic_pruned
 
-    def segment(self,seed,low=180,high=550,res=0,opening=1,roi=None,smooth=0.55,iterations=8,method='guarded',guard_mm=0.8,smooth_vascular=False, ablation=None, aortic_guided=False, aorta_only=False, aortic_landmarks=None, branch_keep_points=None, branch_exclude_points=None):
+    @staticmethod
+    def spatial_hu_samples(vol,sp,points):
+        """Robust median/MAD in 1.5-mm physical neighborhoods, without interpolation of HU."""
+        r=np.ceil(1.5/sp).astype(int);g=np.stack(np.meshgrid(*(np.arange(-x,x+1) for x in r),indexing='ij'),axis=-1).reshape(-1,3)
+        g=g[np.linalg.norm(g*sp,axis=1)<=1.5];points=np.rint(points).astype(int);shape=np.array(vol.shape)
+        mus=[];sigmas=[]
+        for q in points:
+            a=q+g; a=a[np.all((a>=0)&(a<shape),axis=1)];v=vol[tuple(a.T)].astype(float)
+            mu=float(np.median(v));mus.append(mu);sigmas.append(1.4826*np.median(abs(v-mu)))
+        return np.array(mus),np.array(sigmas)
+
+    @staticmethod
+    def spatial_filter(sub,sp,track,bands,extra_mm=0.,mask=None,guard_mm=.8,terminal_caps=True):
+        """Evaluate local intensity and corridor jointly; materialize only foreground tiles."""
+        from scipy.spatial import cKDTree
+        line,tangent,radii=track;tree=cKDTree(line);shape=np.array(sub.shape);tile=48
+        result=np.zeros(sub.shape,bool) if mask is None else mask
+        # Wide min/max prefilter is only a speed optimization; final limits are local.
+        low=float(bands[:,0].min());high=float(bands[:,1].max());margin=float(radii.max()*1.15+guard_mm+extra_mm)
+        for z in range(0,shape[0],tile):
+            for y in range(0,shape[1],tile):
+                for x in range(0,shape[2],tile):
+                    a=np.array([z,y,x]);b=np.minimum(shape,a+tile);sl=tuple(slice(int(i),int(j)) for i,j in zip(a,b));block=sub[sl]
+                    # Skip a tile only if its bounding sphere cannot intersect the corridor.
+                    center=(a+b-1)*sp/2;half=np.linalg.norm((b-a-1)*sp/2)
+                    if tree.query(center)[0]>half+margin:
+                        if mask is not None:result[sl]=False
+                        continue
+                    allowed=(block>=low)&(block<=high)
+                    if mask is not None:allowed&=result[sl];result[sl]=False
+                    pts=np.argwhere(allowed)
+                    if not len(pts):continue
+                    xyz=(pts+a)*sp;dist,k=tree.query(xyz);hu=block[tuple(pts.T)]
+                    ok=(dist<=1.15*radii[k]+guard_mm+extra_mm)&(hu>=bands[k,0])&(hu<=bands[k,1])
+                    if terminal_caps:
+                        ok&=~((k<=1)&(((xyz-line[0])@tangent[0])<-.5));ok&=~((k>=len(line)-2)&(((xyz-line[-1])@tangent[-1])>.5))
+                    result[sl][tuple(pts[ok].T)]=True
+        return result
+
+    def spatial_core(self,volume,sp,seed,landmarks,opening,guard_mm,progress,tracking_open=True):
+        """Path first, contrast second. The seed selects connectivity, not global HU."""
+        lm_mu,lm_sigma=self.spatial_hu_samples(volume,sp,landmarks)
+        if np.any(lm_mu<120):raise ValueError('Spatial adaptive: a landmark is not in sufficiently enhanced lumen; correct its position')
+        # The broad interval is used only for the provisional landmark path.
+        low=max(90.,float(np.min(lm_mu)-200));high=float(np.max(lm_mu)+max(180.,min(280.,5*np.max(lm_sigma))))
+        # Tracking-only opening is mandatory even when final opening=0. Do not
+        # use the opened foreground as the final lumen or branch mask.
+        radius=1.25 if opening==0 else 2.+.5*(opening-1)
+        progress(14,'Spatial adaptive: tracing broad-band aortic pathway')
+        # Opening is applied to the coarse tracking grid, with native image
+        # retained for local HU and radius estimation.
+        stride=np.maximum(1,np.rint(1.25/sp).astype(int));csp=sp*stride
+        sampled=volume[tuple(slice(None,None,int(t)) for t in stride)]
+        coarse=(sampled>=low)&(sampled<=high)
+        if tracking_open:coarse=ndi.binary_opening(coarse,structure=self.footprint(radius,csp))
+        cp=np.array([self.seed_position(coarse,np.rint(q/stride).astype(int),csp) for q in landmarks],float)
+        ctrack=self.aortic_track(coarse,csp,cp,progress);del coarse
+        line,tangent,_=ctrack
+        # Anchor exact endpoints and recompute local tangent; the interior path
+        # follows the medial foreground. Do not re-snap into unrelated tissue.
+        line[0]=landmarks[0]*sp;line[-1]=landmarks[-1]*sp
+        tangent=np.gradient(line,axis=0);tangent/=np.maximum(np.linalg.norm(tangent,axis=1)[:,None],1e-9)
+        mu,sigma=self.spatial_hu_samples(volume,sp,line/sp)
+        # Smooth robust estimates along arclength, suppress isolated wall samples.
+        mu=ndi.median_filter(mu,size=7,mode='nearest');sigma=ndi.median_filter(sigma,size=7,mode='nearest')
+        mu=ndi.gaussian_filter1d(mu,2.,mode='nearest');sigma=ndi.gaussian_filter1d(sigma,2.,mode='nearest')
+        if np.any(mu<120):raise ValueError('Spatial adaptive: path contains poorly enhanced tissue; add intermediate lumen landmarks')
+        lower=np.maximum(120,mu-np.maximum(130,np.minimum(220,4*sigma)))
+        upper=mu+np.maximum(160,np.minimum(260,5*sigma))
+        bands=np.column_stack((lower,upper))
+        # First-exit cross-sectional radii are measured using local contrast,
+        # not the broad tracking threshold; allows heterogeneous enhancement.
+        radii=np.empty(len(line));rr=np.arange(.5,45.5,.5);ang=np.arange(32)*2*np.pi/32
+        for k,(q,t) in enumerate(zip(line,tangent)):
+            axis=np.eye(3)[np.argmin(abs(t))];a=np.cross(t,axis);a/=max(np.linalg.norm(a),1e-9);b=np.cross(t,a)
+            dirs=np.cos(ang)[:,None]*a+np.sin(ang)[:,None]*b
+            xyz=q+dirs[:,None,:]*rr[None,:,None];v=ndi.map_coordinates(volume,(xyz/sp).reshape(-1,3).T,order=0,mode='constant',cval=-1024).reshape(32,-1)
+            inside=(v>=lower[k])&(v<=upper[k]);first=np.argmax(~inside,axis=1);d=np.where(inside.all(1),rr[-1],rr[first]);radii[k]=np.quantile(d,.65)
+        radii=ndi.median_filter(radii,size=7,mode='nearest');radii=np.clip(radii,2.,45.)
+        track=(line,tangent,radii)
+        # Native grid core. Use local wall allowance without an unrestricted
+        # global connected component. The opening option never disables geometry.
+        fine=np.column_stack((np.maximum(100,mu-np.maximum(210,np.minimum(290,6*sigma))),upper))
+        progress(38,'Spatial adaptive: local HU and cross-sectional lumen selection')
+        m=self.spatial_filter(volume,sp,track,fine,guard_mm=guard_mm)
+        select=self.tiled_component if m.size>80_000_000 else self.seeded_component
+        p=self.seed_position(m,np.rint(seed).astype(int),sp);m,p=select(m,p,sp)
+        for q in landmarks:
+            if not m[tuple(np.rint(q).astype(int))]:raise ValueError('Spatial adaptive: a landmark was not retained; add intermediate lumen landmarks or correct the selected path')
+        profile={'center_hu':[float(mu.min()),float(mu.max())],'lower_hu':[float(fine[:,0].min()),float(fine[:,0].max())],'upper_hu':[float(upper.min()),float(upper.max())],'radius_mm':[float(radii.min()),float(radii.max())]}
+        branch_bands=np.column_stack((np.maximum(140,mu-360),upper))
+        return m,p,track,branch_bands,profile
+
+    @staticmethod
+    def seed_tree_edges(seeds,sp):
+        """Deterministic Euclidean minimum spanning tree; seed order is irrelevant.
+        Edges propose links only; actual paths must be supported by CTA foreground.
+        """
+        seeds=np.unique(np.asarray(seeds,int),axis=0);xyz=seeds*sp
+        if len(seeds)<2:raise ValueError('Multi-seed: click at least two distinct lumen seeds')
+        d=distance.cdist(xyz,xyz);np.fill_diagonal(d,np.inf)
+        chosen=np.zeros(len(seeds),bool);chosen[0]=True;edges=[]
+        for _ in range(len(seeds)-1):
+            cost=np.where(chosen[:,None]&~chosen[None,:],d,np.inf);i,j=np.unravel_index(cost.argmin(),cost.shape)
+            edges.append((int(i),int(j)));chosen[j]=True
+        return seeds,edges
+
+    def multiseed_core(self,sub,sp,seeds,opening,guard_mm,progress):
+        """Unordered positive seeds, automatic link topology, local contrast per link.
+        No manually ordered path or aorta/branch labels. Explicit seeds protect
+        their linked territories; unseeded branches recovered in a later pass.
+        """
+        seeds,edges=self.seed_tree_edges(seeds,sp);degree=np.bincount(np.ravel(edges),minlength=len(seeds));shape=np.array(sub.shape)
+        core=np.zeros(sub.shape,bool);tracks=[];bands=[];profiles=[];leaf_tags=[];ends=[];dirs=[];fallback_links=0
+        for k,(i,j) in enumerate(edges):
+            a,b=seeds[[i,j]];pad=np.ceil(55/sp).astype(int);lo=np.maximum(0,np.minimum(a,b)-pad);hi=np.minimum(shape,np.maximum(a,b)+pad+1)
+            sl=tuple(slice(int(x),int(y)) for x,y in zip(lo,hi));lm=np.array([a-lo,b-lo]);progress(14+20*k/len(edges),f'Multi-seed: connecting {k+1}/{len(edges)} seed links')
+            try:
+                m,p,t,band,profile=self.spatial_core(sub[sl],sp,lm[0],lm,opening,guard_mm,lambda *args:None)
+            except ValueError:
+                # A narrow, explicitly selected branch may not survive the
+                # tracking-only opening. Retry only the failed edge without
+                # that opening; local HU and geometric bounds still apply.
+                try:
+                    m,p,t,band,profile=self.spatial_core(sub[sl],sp,lm[0],lm,opening,guard_mm,lambda *args:None,tracking_open=False)
+                    fallback_links+=1
+                except ValueError as ex:
+                    raise ValueError(f'Multi-seed: cannot connect seeds {i+1} and {j+1} at {a.tolist()} / {b.tolist()}; add a lumen seed along the missing connection or near its branch origin ({ex})') from ex
+            core[sl]|=m;del m
+            line,tangent,r=t;line=line+lo*sp;tracks.append((line,tangent,r));bands.append(band);profiles.append(profile)
+            arc=np.r_[0.,np.cumsum(np.linalg.norm(np.diff(line,axis=0),axis=1))];tags=np.full(len(line),-1,int)
+            for endpoint,degree_index in [(0,i),(-1,j)]:
+                if degree[degree_index]!=1:continue
+                if endpoint==0:
+                    ii=int(np.searchsorted(arc,min(10.,arc[-1])));direction=line[0]-line[ii];near=arc<=8.
+                else:
+                    ii=min(int(np.searchsorted(arc,max(0.,arc[-1]-10.))),len(line)-2);direction=line[-1]-line[ii];near=arc>=arc[-1]-8.
+                tags[near]=len(ends);ends.append(line[endpoint]);dirs.append(direction/max(np.linalg.norm(direction),1e-9))
+            leaf_tags.append(tags)
+        select=self.tiled_component if core.size>80_000_000 else self.seeded_component
+        core,p=select(core,seeds[0],sp)
+        if not all(core[tuple(q)] for q in seeds):raise ValueError('Multi-seed: not all seed territories are connected; add a seed at the missing link')
+        track=tuple(np.concatenate([t[k] for t in tracks],axis=0) for k in range(3));band=np.concatenate(bands);profile={key:[min(x[key][0] for x in profiles),max(x[key][1] for x in profiles)] for key in profiles[0]}
+        profile.update(seed_count=len(seeds),link_count=len(edges),unopened_retry_links=fallback_links)
+        return core,p,track,band,profile,(track[0],np.concatenate(leaf_tags),np.array(ends),np.array(dirs))
+
+    def multiseed_recovery(self,sub,sp,core,p,track,bands,terminal,progress):
+        """Automatic branch recovery around the whole seed-derived graph.
+        No single global endpoint or ordered aortic trunk is assumed.
+        """
+        low=float(bands[:,0].min());high=float(bands[:,1].max());select=self.tiled_component if core.size>80_000_000 else self.seeded_component
+        extra=self.tubular_support(sub,sp,core,low,high,progress,scales=(.65,1.,1.6,2.4,3.5),wall_mm=1.6,search_track=track,terminal_caps=False)
+        self.spatial_filter(sub,sp,track,bands,extra_mm=32.,mask=extra,guard_mm=1.,terminal_caps=False)
+        extra&=~core;extra,pruned=self.prune_aortic_extensions(extra,core,sp,graph_terminal=terminal)
+        before=int(core.sum());core|=extra;del extra
+        progress(51,'Multi-seed: retaining connected arterial branches');out,p=select(core,p,sp)
+        return out,p,int(out.sum())-before,pruned
+
+    def whole_seeded_tree(self,volume,sp,seed,seeds,opening,guard_mm,progress):
+        """Full-ROI arterial candidate component, with explicit local branch paths.
+
+        The first seed initializes the main lumen; extra seeds do not define
+        its extent. The broad tracking band and thickness prior are heuristics,
+        not anatomical labels. Refine in native space using contrast from nearby
+        opened interior voxels. No terminal plane or seed-range crop is applied.
+        """
+        from scipy.spatial import cKDTree
+        seed=np.asarray(seed,int);seeds=np.asarray(seeds,int);shape=np.array(volume.shape)
+        mu,sd=self.spatial_hu_samples(volume,sp,[seed]);mu=float(mu[0]);sd=float(sd[0])
+        if not 180<=mu<=800:raise ValueError('Whole tree: choose a central enhanced-lumen seed (local median 180–800 HU)')
+        stride=np.maximum(1,np.rint(1.25/sp).astype(int));csp=sp*stride
+        cv=volume[tuple(slice(None,None,int(t)) for t in stride)]
+        # A loose search interval is deliberately independent of distal seed
+        # positions. A minimum 3-mm tracking opening cuts narrow bridges even
+        # with user opening=0. Extra branch seeds bypass this opening locally.
+        lower,upper=180.,800. # Fixed permissive search band, independent of primary seed HU.
+        radius=3.+.5*opening
+        progress(12,'Whole tree: searching full CTA for connected arterial core')
+        broad=(cv>=lower)&(cv<=upper);foot=self.footprint(radius,csp)
+        centers=ndi.binary_erosion(broad,structure=foot);del broad
+        opened=ndi.binary_dilation(centers,structure=foot)
+        cp=np.rint(seed/stride).astype(int)
+        opened,cp=self.seeded_component(opened,cp,csp);centers&=opened
+        coarse_volume=float(opened.sum()*np.prod(csp))
+        if not centers.any():raise ValueError('Whole tree: no thick connected lumen at the first seed')
+        # The working box is derived from the detected component and optional
+        # branch seeds, not the longitudinal limits of the selected seed set.
+        bounds=ndi.find_objects(opened.view(np.uint8),max_label=1)[0]
+        cpad=np.ceil(4/csp).astype(int)+2
+        ca=np.maximum(0,np.array([q.start for q in bounds])-cpad)
+        cb=np.minimum(cv.shape,np.array([q.stop for q in bounds])+cpad)
+        csl=tuple(slice(int(a),int(b)) for a,b in zip(ca,cb));centers=centers[csl].copy();opened=opened[csl].copy();local=cv[csl]
+        # Map each coarse candidate to its nearest thick interior sample. This
+        # is spatially varying local HU adaptation, not global seed thresholding.
+        nearest=ndi.distance_transform_edt(~centers,sampling=csp,return_distances=False,return_indices=True)
+        med=ndi.median_filter(local,size=3,mode='nearest')
+        local_mu=np.where(centers,np.clip(med,lower,upper),med)[tuple(nearest)];del nearest,med
+        low=np.maximum(100,local_mu.astype(np.int32)-210).astype(np.int16)
+        high=np.minimum(32767,local_mu.astype(np.int32)+200).astype(np.int16)
+        medial=np.argwhere(centers)+ca;medial_native=medial*stride;del centers
+        pad=np.ceil((55 if len(seeds)>1 else 5)/sp).astype(int)
+        start=np.maximum(0,np.minimum(ca*stride,seeds.min(0)-pad))
+        end=np.minimum(shape,np.maximum(cb*stride,seeds.max(0)+pad+1))
+        sub=volume[tuple(slice(int(a),int(b)) for a,b in zip(start,end))]
+        # Refine only the automatic core bounding box. Native slabs include a
+        # halo for guard dilation; the outside region stays empty for branch links.
+        core=np.zeros(sub.shape,bool);base_a=ca*stride;base_b=np.minimum(shape,cb*stride)
+        axes=[np.clip(np.floor(np.arange(base_a[j],base_b[j])/stride[j]+.5).astype(int)-ca[j],0,opened.shape[j]-1) for j in range(3)]
+        progress(30,'Whole tree: spatial HU refinement on native grid')
+        halo=int(np.ceil(guard_mm/sp[0]))+1;gf=self.footprint(guard_mm,sp)
+        for z in range(0,len(axes[0]),32):
+            z1=min(z+32,len(axes[0]));a=max(0,z-halo);b=min(len(axes[0]),z1+halo)
+            prior=opened[np.ix_(axes[0][a:b],axes[1],axes[2])]
+            if guard_mm:prior=ndi.binary_dilation(prior,structure=gf)
+            sl=(slice(base_a[0]+z-start[0],base_a[0]+z1-start[0]),slice(base_a[1]-start[1],base_b[1]-start[1]),slice(base_a[2]-start[2],base_b[2]-start[2]))
+            block=sub[sl];ll=low[np.ix_(axes[0][z:z1],axes[1],axes[2])];hh=high[np.ix_(axes[0][z:z1],axes[1],axes[2])]
+            core[sl]=prior[z-a:z1-a]&(block>=ll)&(block<=hh)
+        profile={'center_hu':[float(local_mu[opened].min()),float(local_mu[opened].max())], 'lower_hu':[float(low[opened].min()),float(low[opened].max())], 'upper_hu':[float(high[opened].min()),float(high[opened].max())], 'seed_count':len(seeds),'link_count':0,'unopened_retry_links':0,'tracking_open_mm':radius,'search_hu':[lower,upper],'full_roi':True}
+        del low,high,local_mu,opened
+        select=self.tiled_component if core.size>80_000_000 else self.seeded_component
+        core,p=select(core,seed-start,sp)
+        if not core[tuple(seed-start)]:raise ValueError('Whole tree: first seed not retained; choose a central lumen point')
+        automatic_voxels=int(core.sum())
+        # Anchor branch paths only at retained thick interior points. Distinct
+        # seeds can restore an explicit branch even when opening removed its neck.
+        anchors=medial_native-start;anchors=anchors[core[tuple(anchors.T)]]
+        if not len(anchors):raise ValueError('Whole tree: no native connected medial anchor')
+        tree=cKDTree(anchors*sp)
+        for j,q0 in enumerate(seeds):
+            q=q0-start
+            if core[tuple(q)]:continue
+            progress(38+12*j/max(1,len(seeds)),f'Whole tree: connecting extra seed {j+1}/{len(seeds)}')
+            # Sample nearest interior anchor candidates; retry local CTA path
+            # without tracking opening only for an explicitly selected branch.
+            ds,ix=tree.query(q*sp,k=min(256,len(anchors)));ds=np.atleast_1d(ds);ix=np.atleast_1d(ix);chosen=[];success=False;last=None
+            for d,k in zip(ds,ix):
+                a=anchors[int(k)]
+                if d<3 or any(np.linalg.norm((a-r)*sp)<3 for r in chosen):continue
+                chosen.append(a)
+                if len(chosen)>8:break
+                margin=np.ceil(55/sp).astype(int);lo=np.maximum(0,np.minimum(a,q)-margin);hi=np.minimum(sub.shape,np.maximum(a,q)+margin+1);sl=tuple(slice(int(x),int(y)) for x,y in zip(lo,hi));lm=np.array([a-lo,q-lo])
+                for op in (True,False):
+                    try:
+                        m,_,t,band,pr=self.spatial_core(sub[sl],sp,lm[0],lm,opening,guard_mm,lambda *x:None,tracking_open=op)
+                        if not m[tuple(lm[1])] or not np.any(m&core[sl]):raise ValueError('branch does not join retained main core')
+                        # The explicit path reaches the branch seed; no main-aorta
+                        # endpoint is created. Recover locally around the path,
+                        # without accepting disconnected candidate structures.
+                        core[sl]|=m;profile['link_count']+=1;profile['unopened_retry_links']+=int(not op);success=True;break
+                    except ValueError as ex:last=ex
+                if success:break
+            if success:
+                new_anchors=np.rint(t[0]/sp).astype(int)+lo
+                new_anchors=new_anchors[np.all((new_anchors>=0)&(new_anchors<np.array(core.shape)),axis=1)]
+                new_anchors=new_anchors[core[tuple(new_anchors.T)]]
+                if len(new_anchors):
+                    anchors=np.unique(np.vstack((anchors,new_anchors)),axis=0);tree=cKDTree(anchors*sp)
+            if not success:raise ValueError(f'Whole tree: extra seed {j+1} cannot connect to the main lumen; place another seed closer to the branch origin ({last})')
+        core,p=select(core,p,sp)
+        if not all(core[tuple(q-start)] for q in seeds):raise ValueError('Whole tree: a selected seed was not retained')
+        profile['automatic_core_voxels']=automatic_voxels;profile['added_branch_voxels']=int(core.sum())-automatic_voxels
+        profile['core_z_range']=[int(start[0]+np.flatnonzero(core.any(axis=(1,2)))[0]),int(start[0]+np.flatnonzero(core.any(axis=(1,2)))[-1])]
+        return core,p,sub,start,profile,coarse_volume,mu
+
+    def segment(self,seed,low=180,high=550,res=0,opening=1,roi=None,smooth=0.55,iterations=8,method='guarded',guard_mm=0.8,smooth_vascular=False, ablation=None, aortic_guided=False, aorta_only=False, aortic_landmarks=None, branch_keep_points=None, branch_exclude_points=None, lumen_seeds=None):
         if self.v is None: raise ValueError('Load CTA first')
         if any(type(x) is not bool for x in (smooth_vascular,aortic_guided,aorta_only)): raise ValueError('Invalid reconstruction flag')
-        guided=aortic_guided or aorta_only
+        whole=method=='whole';multi=method in ('multiseed','whole');guided=aortic_guided or aorta_only or method in ('spatial','multiseed','whole')
         if guided and smooth_vascular: raise ValueError('Disable strong vascular smoothing for guided aortic reconstruction')
         if guided and (res!=0 or method=='legacy'): raise ValueError('Guided aortic reconstruction requires native grid spacing and a non-legacy method')
         if guided and ablation is not None: raise ValueError('Guided reconstruction cannot be combined with experimental ablations')
         
         self.progress(5,'Preparing reconstruction')
-        if method not in ('auto','highhu','branch','guarded','legacy','native') or not 0<=guard_mm<=3 or not 0<=res<=4 or not low<high or not 0<=opening<=3 or int(opening)!=opening or not 0<=smooth<=2 or not 0<=iterations<=30 or int(iterations)!=iterations: raise ValueError('Invalid segmentation parameters')
+        if method not in ('auto','highhu','branch','guarded','legacy','native','spatial','multiseed','whole') or not 0<=guard_mm<=3 or not 0<=res<=4 or not low<high or not 0<=opening<=3 or int(opening)!=opening or not 0<=smooth<=2 or not 0<=iterations<=30 or int(iterations)!=iterations: raise ValueError('Invalid segmentation parameters')
         seed=np.array(seed,float)
         if seed.shape!=(3,) or not np.isfinite(seed).all(): raise ValueError('Invalid seed coordinate')
         lo=np.zeros(3,int); hi=np.array(self.v.shape)
@@ -344,7 +647,14 @@ class Engine:
             lo=np.maximum(lo,box[0].astype(int)); hi=np.minimum(hi,box[1].astype(int))
         if np.any(hi-lo<3) or np.any(seed<lo) or np.any(seed>=hi): raise ValueError('Seed outside ROI')
         landmarks=None;excluded_branch_voxels=0;unmatched_exclusion_points=0;automatic_pruned=0
-        if guided:
+        if multi:
+            aorta_only=True
+            seeds=np.asarray(lumen_seeds,float)
+            if seeds.ndim!=2 or seeds.shape[1]!=3 or len(seeds)<(1 if whole else 2) or not np.isfinite(seeds).all() or np.any(seeds!=np.rint(seeds)) or np.any(seeds<lo) or np.any(seeds>=hi):raise ValueError('Whole tree: select at least one distinct intraluminal seed inside the crop' if whole else 'Multi-seed: select at least two distinct intraluminal seeds inside the crop')
+            seeds=np.unique(seeds.astype(int),axis=0)
+            if len(seeds)<(1 if whole else 2):raise ValueError('Select distinct lumen seeds')
+            if not np.any(np.all(seeds==seed,axis=1)):raise ValueError('Multi-seed: primary seed must be in the selected seed set')
+        elif guided:
             landmarks=np.asarray(aortic_landmarks,float)
             if landmarks.ndim!=2 or landmarks.shape[1]!=3 or not 2<=len(landmarks)<=32 or not np.isfinite(landmarks).all() or np.any(landmarks<lo) or np.any(landmarks>=hi):
                 raise ValueError("Guided aortic reconstruction needs 2–32 ordered aortic landmarks inside the ROI")
@@ -386,8 +696,34 @@ class Engine:
         if ablation=='adaptive_core_only':
             if core_band is None:raise ValueError('Core-only ablation requires high-HU adaptive mode')
             low=core_band[0]
-        st=ndi.generate_binary_structure(3,1); coarse_volume=None
-        if method in ('guarded','legacy','highhu','branch'):
+        st=ndi.generate_binary_structure(3,1); coarse_volume=None; spatial_profile=None
+        if whole:
+            if len(keep_points) or len(exclude_points):raise ValueError('Whole tree: use ordinary positive seeds for branch retention')
+            step=np.ones(3,int);sp=self.sp.copy();base=self.v[tuple(slice(int(a),int(b)) for a,b in zip(lo,hi))]
+            m,p,sub,start,spatial_profile,coarse_volume,seed_hu=self.whole_seeded_tree(base,sp,seed.astype(int)-lo,seeds-lo,opening,guard_mm,self.progress);lo=lo+start;recovered_voxels=spatial_profile['added_branch_voxels']
+        elif multi:
+            if len(keep_points) or len(exclude_points):raise ValueError('Multi-seed: add ordinary positive lumen seeds instead of branch refinement points')
+            step=np.ones(3,int);sp=self.sp.copy();pad=np.ceil(80/sp).astype(int)
+            start=np.maximum(lo,seeds.min(0)-pad);end=np.minimum(hi,seeds.max(0)+pad+1);sub=self.v[tuple(slice(int(a),int(b)) for a,b in zip(start,end))];lo=start
+            m,p,track,branch_bands,spatial_profile,terminal=self.multiseed_core(sub,sp,seeds-lo,opening,guard_mm,self.progress)
+            seed_hu=float(self.spatial_hu_samples(sub,sp,[seed-lo])[0][0]);effective_band=None
+            m,p,recovered_voxels,automatic_pruned=self.multiseed_recovery(sub,sp,m,p,track,branch_bands,terminal,self.progress)
+            if not all(m[tuple(q-lo)] for q in seeds):raise ValueError('Multi-seed: a selected seed was not retained')
+        elif method=='spatial':
+            if np.any(landmarks!=np.rint(landmarks)) or np.any(seed!=np.rint(seed)):raise ValueError('Spatial adaptive: select integer voxel coordinates for seed and landmarks')
+            step=np.ones(3,int);sp=self.sp.copy()
+            # Crop to selected territory plus enough margin for aneurysmal radii and branches.
+            pad=np.ceil((80 if aorta_only else 55)/sp).astype(int)
+            pts=np.vstack((landmarks,seed[None,:],keep_points))
+            start=np.maximum(lo,np.floor(pts.min(0)).astype(int)-pad);end=np.minimum(hi,np.ceil(pts.max(0)).astype(int)+pad+1)
+            sub=self.v[tuple(slice(int(a),int(b)) for a,b in zip(start,end))];lo=start
+            m,p,track,branch_bands,spatial_profile=self.spatial_core(sub,sp,seed-lo,landmarks-lo,opening,guard_mm,self.progress)
+            seed_hu=float(self.spatial_hu_samples(sub,sp,[seed-lo])[0][0]);effective_band=None
+            if aorta_only:
+                kp=keep_points-lo;ep=exclude_points-lo;valid=np.all((ep>=0)&(ep<np.array(m.shape)),axis=1)
+                m,p,recovered_voxels,excluded_branch_voxels,unmatched_exclusion_points,automatic_pruned=self.aortic_tree_recovery(sub,sp,m,p,track,float(branch_bands[:,0].min()),float(branch_bands[:,1].max()),kp,ep[valid],self.progress,spatial_bands=branch_bands)
+                unmatched_exclusion_points+=int((~valid).sum())
+        elif method in ('guarded','legacy','highhu','branch'):
             # Restore v0.1 coarse grid and six-neighbour opening as an arterial prior.
             cs=np.maximum(1,np.rint(1.25/self.sp).astype(int)); csp=self.sp*cs
             cv=self.v[tuple(slice(a,b,c) for a,b,c in zip(lo,hi,cs))]
@@ -516,7 +852,7 @@ class Engine:
         openings=branch_openings(mask,sp,offset*self.sp)
         self.offset=offset; self.step=step; self.ms=sp; self.mask=mask; self.path=None
         self.verts=np.ascontiguousarray(verts,dtype='<f4'); self.faces=np.ascontiguousarray(faces,dtype='<u4')
-        return {'aortic_guided':guided,'aorta_only':aorta_only,'excluded_branch_voxels':excluded_branch_voxels,'automatic_pruned_voxels':automatic_pruned,'unmatched_exclusion_points':unmatched_exclusion_points,'recovered_voxels':recovered_voxels,'branch_openings':openings,'vertices':len(verts),'faces':len(faces),'volume_mm3':float(mask.sum()*np.prod(sp)),'mesh_volume_mm3':float(volume),'spacing':sp.tolist(),'bounds':[verts.min(0).tolist(),verts.max(0).tolist()],'seed':(p*step+lo).tolist(),'method':method,'requested_method':requested_method,'seed_hu':seed_hu,'effective_hu':effective_band,'core_hu':core_band,'guard_mm':guard_mm,'coarse_volume_mm3':coarse_volume,'smooth_vascular':smooth_vascular,'smooth_mm':LARGE_SIGMA_MM if smooth_vascular else smooth,'smooth_profile':'adaptive implicit' if smooth_vascular else 'standard','iterations':iterations,'max_mesh_displacement_mm':float(np.linalg.norm(verts-original,axis=1).max())}
+        return {'aortic_guided':guided,'aorta_only':aorta_only,'excluded_branch_voxels':excluded_branch_voxels,'automatic_pruned_voxels':automatic_pruned,'unmatched_exclusion_points':unmatched_exclusion_points,'recovered_voxels':recovered_voxels,'branch_openings':openings,'vertices':len(verts),'faces':len(faces),'volume_mm3':float(mask.sum()*np.prod(sp)),'mesh_volume_mm3':float(volume),'spacing':sp.tolist(),'bounds':[verts.min(0).tolist(),verts.max(0).tolist()],'seed':(p*step+lo).tolist(),'method':method,'requested_method':requested_method,'spatial_profile':spatial_profile,'seed_hu':seed_hu,'effective_hu':effective_band,'core_hu':core_band,'guard_mm':guard_mm,'coarse_volume_mm3':coarse_volume,'smooth_vascular':smooth_vascular,'smooth_mm':LARGE_SIGMA_MM if smooth_vascular else smooth,'smooth_profile':'adaptive implicit' if smooth_vascular else 'standard','iterations':iterations,'max_mesh_displacement_mm':float(np.linalg.norm(verts-original,axis=1).max())}
     def mesh(self):
         if self.mask is None: raise ValueError('Reconstruct lumen first')
         return struct.pack('<II',len(self.verts),len(self.faces))+self.verts.tobytes()+self.faces.tobytes()
