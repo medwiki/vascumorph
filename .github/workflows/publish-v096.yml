@@ -1,0 +1,20 @@
+name: Publish frozen VascuMorph v0.9.6
+on:
+  push:
+    branches: [release-v0.9.6]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'medwiki/vascumorph'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish pinned research release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: '3d80e12681303048da489a3439d150ba80c95ac12328e2eb67baa5260f1aa749'
+        run: |
+          set -euo pipefail
+          gh release create v0.9.6 --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title "VascuMorph v0.9.6 — Frozen research edition" --notes "Frozen research source with two exposed methods: Whole tree and High-HU adaptive. A fixed broad search band decouples the primary seed from global HU bounds; local native refinement and positive branch seeds support incremental recovery without manual endpoint landmarks. All historical research methods remain available internally. In 24 developer-designed synthetic phantoms, 96 alternate primary-seed comparisons gave identical masks; branch placement sensitivity and non-target leakage remain. Includes synthetic case-level results, scripts, source checksums and clean installer. Native and mocked browser tests passed; clinical accuracy, interoperator reproducibility and new-mode actual browser execution are not established at publication. Research and education only."
+          gh release view v0.9.6 --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,url,isDraft,isPrerelease
